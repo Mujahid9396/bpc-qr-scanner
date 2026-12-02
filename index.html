@@ -134,6 +134,40 @@
       el.textContent = msg;
     }
 
+    function sendAttendancePing(studentId) {
+      return new Promise((resolve) => {
+        const sep = WEB_APP_URL.includes("?") ? "&" : "?";
+        const endpoint = `${WEB_APP_URL}${sep}qr=${encodeURIComponent(studentId)}&_t=${Date.now()}`;
+        const img = new Image();
+        let done = false;
+
+        const timer = setTimeout(() => {
+          if (!done) {
+            done = true;
+            resolve(true);
+          }
+        }, 2500);
+
+        img.onload = () => {
+          if (!done) {
+            done = true;
+            clearTimeout(timer);
+            resolve(true);
+          }
+        };
+
+        img.onerror = () => {
+          if (!done) {
+            done = true;
+            clearTimeout(timer);
+            resolve(true);
+          }
+        };
+
+        img.src = endpoint;
+      });
+    }
+
     async function handleScan(decodedText) {
       if (isProcessing) return;
 
@@ -152,48 +186,18 @@
       }
 
       isProcessing = true;
-      setStatus(`${studentId} যাচাই করা হচ্ছে...`, "");
+      setStatus(`${studentId} পাঠানো হচ্ছে...`, "");
 
-      try {
-        const sep = WEB_APP_URL.includes("?") ? "&" : "?";
-        const endpoint = `${WEB_APP_URL}${sep}qr=${encodeURIComponent(studentId)}&_t=${Date.now()}`;
+      await sendAttendancePing(studentId);
+      scannedTodaySet.add(todayKey);
+      playBeep(true);
+      setStatus(`${studentId} — উপস্থিতি (P) পাঠানো হয়েছে`, "ok");
+      document.getElementById("lastScan").textContent =
+        `সর্বশেষ স্ক্যান: ${studentId} (${new Date().toLocaleTimeString("bn-BD")})`;
 
-        const response = await fetch(endpoint, { method: "GET" });
-        const rawReply = await response.text();
-        const cleanReply = rawReply.replace(/<[^>]*>/g, "").trim();
-
-        const alreadyMarked =
-          cleanReply.includes("ইতিমধ্যে") || cleanReply.toLowerCase().includes("already");
-        const isSuccess =
-          response.ok &&
-          !alreadyMarked &&
-          (cleanReply.includes("P সেট") ||
-            cleanReply.includes("মার্ক") ||
-            cleanReply.toLowerCase().includes("present") ||
-            cleanReply.toLowerCase().includes("success"));
-
-        if (isSuccess) {
-          scannedTodaySet.add(todayKey);
-          playBeep(true);
-          setStatus(cleanReply || `${studentId} — উপস্থিতি (P) রেকর্ড হয়েছে`, "ok");
-          document.getElementById("lastScan").textContent =
-            `সর্বশেষ স্ক্যান: ${studentId} (${new Date().toLocaleTimeString("bn-BD")})`;
-        } else if (alreadyMarked) {
-          scannedTodaySet.add(todayKey);
-          playBeep(false);
-          setStatus(cleanReply || `${studentId} — আজ ইতিমধ্যে স্ক্যান হয়েছে!`, "err");
-        } else {
-          playBeep(false);
-          setStatus(cleanReply || "হাজিরা রেকর্ড করা যায়নি।", "err");
-        }
-      } catch (err) {
-        playBeep(false);
-        setStatus("নেটওয়ার্ক বা সার্ভার সংযোগে সমস্যা হয়েছে!", "err");
-      } finally {
-        setTimeout(() => {
-          isProcessing = false;
-        }, 1300);
-      }
+      setTimeout(() => {
+        isProcessing = false;
+      }, 1300);
     }
 
     const scanner = new Html5QrcodeScanner(
