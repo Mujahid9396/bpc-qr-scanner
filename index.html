@@ -1,1 +1,207 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>ব্রিলিয়ান্ট প্রাইভেট সেন্টার — QR হাজিরা স্ক্যানার</title>
+  <script src="https://unpkg.com/html5-qrcode"></script>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: 'Hind Siliguri', Arial, sans-serif;
+      margin: 0;
+      padding: 16px;
+      background: #f1f5f9;
+      color: #0f172a;
+      text-align: center;
+    }
+    .card {
+      max-width: 420px;
+      margin: 0 auto;
+      background: #ffffff;
+      border-radius: 14px;
+      padding: 18px;
+      box-shadow: 0 6px 20px rgba(15, 23, 42, 0.08);
+    }
+    h2 {
+      margin: 0 0 4px;
+      font-size: 20px;
+      color: #1e293b;
+    }
+    .sub {
+      margin: 0 0 14px;
+      font-size: 13px;
+      color: #64748b;
+    }
+    #reader {
+      width: 100%;
+      border-radius: 10px;
+      overflow: hidden;
+      border: 2px solid #e2e8f0;
+      background: #000;
+    }
+    #status {
+      margin-top: 14px;
+      padding: 12px;
+      border-radius: 10px;
+      font-size: 15px;
+      font-weight: 700;
+      background: #e0f2fe;
+      color: #0369a1;
+      min-height: 46px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    .ok {
+      background: #dcfce7 !important;
+      color: #166534 !important;
+    }
+    .err {
+      background: #fee2e2 !important;
+      color: #991b1b !important;
+    }
+    .last-scan {
+      margin-top: 10px;
+      font-size: 12px;
+      color: #475569;
+    }
+  </style>
+</head>
+<body>
+  <div class="card">
+    <h2>QR হাজিরা স্ক্যানার</h2>
+    <p class="sub">সন্ধ্যা ৬:০০টা পর্যন্ত স্ক্যান করলে P মার্ক হবে (দিনে ১ বার)</p>
 
+    <div id="reader"></div>
+    <div id="status">ক্যামেরা চালু হচ্ছে, অনুগ্রহ করে অপেক্ষা করুন...</div>
+    <div class="last-scan" id="lastScan">সর্বশেষ স্ক্যান: এখনো হয়নি</div>
+  </div>
+
+  <script>
+    const WEB_APP_URL = "https://script.google.com/macros/s/AKfycbzKLrT_-QnGgYuU-4TxdXgTltcJO0wbVDFHrL8JPXmP1X_aZGcabXJ5KFCOjC4-ymFZ/exec";
+
+    let isProcessing = false;
+    const scannedTodaySet = new Set();
+    let audioCtx = null;
+
+    function getTodayDateStr() {
+      const now = new Date();
+      const y = now.getFullYear();
+      const m = String(now.getMonth() + 1).padStart(2, "0");
+      const d = String(now.getDate()).padStart(2, "0");
+      return `${y}-${m}-${d}`;
+    }
+
+    function extractStudentId(rawText) {
+      const text = String(rawText || "").trim();
+      if (!text) return "";
+      try {
+        const parsed = JSON.parse(text);
+        if (parsed && parsed.id) return String(parsed.id).trim();
+      } catch (e) {}
+      const match = text.match(/STD-\d{4}-\d+/i);
+      return match ? match[0].toUpperCase() : text;
+    }
+
+    function playBeep(success) {
+      try {
+        if (!audioCtx) {
+          audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        }
+        if (audioCtx.state === "suspended") {
+          audioCtx.resume();
+        }
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = success ? "sine" : "sawtooth";
+        osc.frequency.setValueAtTime(success ? 980 : 300, audioCtx.currentTime);
+        gain.gain.setValueAtTime(0.25, audioCtx.currentTime);
+
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+
+        osc.start();
+        setTimeout(() => {
+          osc.stop();
+        }, success ? 170 : 340);
+      } catch (e) {}
+    }
+
+    function setStatus(msg, type) {
+      const el = document.getElementById("status");
+      el.className = type ? type : "";
+      el.textContent = msg;
+    }
+
+    async function handleScan(decodedText) {
+      if (isProcessing) return;
+
+      const studentId = extractStudentId(decodedText);
+      if (!studentId) {
+        playBeep(false);
+        setStatus("অবৈধ QR কোড পাওয়া গেছে!", "err");
+        return;
+      }
+
+      const todayKey = `${getTodayDateStr()}_${studentId}`;
+      if (scannedTodaySet.has(todayKey)) {
+        playBeep(false);
+        setStatus(`${studentId} — আজ ইতিমধ্যে স্ক্যান হয়েছে!`, "err");
+        return;
+      }
+
+      isProcessing = true;
+      setStatus(`${studentId} যাচাই করা হচ্ছে...`, "");
+
+      try {
+        const sep = WEB_APP_URL.includes("?") ? "&" : "?";
+        const endpoint = `${WEB_APP_URL}${sep}qr=${encodeURIComponent(studentId)}&_t=${Date.now()}`;
+
+        const response = await fetch(endpoint, { method: "GET" });
+        const rawReply = await response.text();
+        const cleanReply = rawReply.replace(/<[^>]*>/g, "").trim();
+
+        const alreadyMarked =
+          cleanReply.includes("ইতিমধ্যে") || cleanReply.toLowerCase().includes("already");
+        const isSuccess =
+          response.ok &&
+          !alreadyMarked &&
+          (cleanReply.includes("P সেট") ||
+            cleanReply.includes("মার্ক") ||
+            cleanReply.toLowerCase().includes("present") ||
+            cleanReply.toLowerCase().includes("success"));
+
+        if (isSuccess) {
+          scannedTodaySet.add(todayKey);
+          playBeep(true);
+          setStatus(cleanReply || `${studentId} — উপস্থিতি (P) রেকর্ড হয়েছে`, "ok");
+          document.getElementById("lastScan").textContent =
+            `সর্বশেষ স্ক্যান: ${studentId} (${new Date().toLocaleTimeString("bn-BD")})`;
+        } else if (alreadyMarked) {
+          scannedTodaySet.add(todayKey);
+          playBeep(false);
+          setStatus(cleanReply || `${studentId} — আজ ইতিমধ্যে স্ক্যান হয়েছে!`, "err");
+        } else {
+          playBeep(false);
+          setStatus(cleanReply || "হাজিরা রেকর্ড করা যায়নি।", "err");
+        }
+      } catch (err) {
+        playBeep(false);
+        setStatus("নেটওয়ার্ক বা সার্ভার সংযোগে সমস্যা হয়েছে!", "err");
+      } finally {
+        setTimeout(() => {
+          isProcessing = false;
+        }, 1300);
+      }
+    }
+
+    const scanner = new Html5QrcodeScanner(
+      "reader",
+      { fps: 10, qrbox: { width: 220, height: 220 } },
+      false
+    );
+    scanner.render(handleScan, () => {});
+  </script>
+</body>
+</html>
