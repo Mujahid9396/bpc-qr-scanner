@@ -134,26 +134,31 @@
       el.textContent = msg;
     }
 
-    function sendAttendance(studentId) {
-      return new Promise((resolve) => {
-        const sep = WEB_APP_URL.includes("?") ? "&" : "?";
-        const endpoint = `${WEB_APP_URL}${sep}qr=${encodeURIComponent(studentId)}&_t=${Date.now()}`;
-        const img = new Image();
-        let finished = false;
+    async function sendAttendance(studentId) {
+      const sep = WEB_APP_URL.includes("?") ? "&" : "?";
+      const endpoint = `${WEB_APP_URL}${sep}qr=${encodeURIComponent(studentId)}&_t=${Date.now()}`;
 
-        const done = () => {
-          if (!finished) {
-            finished = true;
+      try {
+        await fetch(endpoint, {
+          method: "GET",
+          mode: "no-cors",
+          cache: "no-store",
+          keepalive: true
+        });
+      } catch (e) {
+        // fetch কোনো কারণে আটকালে Image ping দিয়ে ব্যাকআপ পাঠানো হবে
+        await new Promise((resolve) => {
+          const img = new Image();
+          const done = () => {
             clearTimeout(timer);
-            resolve(true);
-          }
-        };
-
-        const timer = setTimeout(done, 2500);
-        img.onload = done;
-        img.onerror = done;
-        img.src = endpoint;
-      });
+            resolve();
+          };
+          const timer = setTimeout(done, 2500);
+          img.onload = done;
+          img.onerror = done;
+          img.src = endpoint;
+        });
+      }
     }
 
     async function handleScan(decodedText) {
