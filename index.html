@@ -71,7 +71,7 @@
 <body>
   <div class="card">
     <h2>QR হাজিরা স্ক্যানার</h2>
-    <p class="sub">সন্ধ্যা ৬:০০টা পর্যন্ত স্ক্যান করলে P মার্ক হবে (দিনে ১ বার)</p>
+    <p class="sub">QR কোড স্ক্যান করলে সাথে সাথে P মার্ক হবে (দিনে ১ বার)</p>
 
     <div id="reader"></div>
     <div id="status">ক্যামেরা চালু হচ্ছে, অনুগ্রহ করে অপেক্ষা করুন...</div>
@@ -136,28 +136,47 @@
 
     async function sendAttendance(studentId) {
       const sep = WEB_APP_URL.includes("?") ? "&" : "?";
-      const endpoint = `${WEB_APP_URL}${sep}qr=${encodeURIComponent(studentId)}&_t=${Date.now()}`;
+      const endpoint = `${WEB_APP_URL}${sep}qr=${encodeURIComponent(studentId)}&format=json&_t=${Date.now()}`;
 
       try {
-        await fetch(endpoint, {
+        const res = await fetch(endpoint, {
           method: "GET",
-          mode: "no-cors",
-          cache: "no-store",
-          keepalive: true
+          cache: "no-store"
         });
-      } catch (e) {
-        // fetch কোনো কারণে আটকালে Image ping দিয়ে ব্যাকআপ পাঠানো হবে
-        await new Promise((resolve) => {
-          const img = new Image();
-          const done = () => {
-            clearTimeout(timer);
-            resolve();
+        const text = await res.text();
+        try {
+          const parsed = JSON.parse(text);
+          return {
+            verified: true,
+            ok: Boolean(parsed.ok),
+            msg: parsed.msg || text
           };
-          const timer = setTimeout(done, 2500);
-          img.onload = done;
-          img.onerror = done;
-          img.src = endpoint;
-        });
+        } catch {
+          return { verified: true, ok: true, msg: text };
+        }
+      } catch (e) {
+        // CORS বা নেটওয়ার্ক ব্লক করলে no-cors ও Image ping দিয়ে ব্যাকআপ পাঠানো হবে
+        try {
+          await fetch(endpoint, {
+            method: "GET",
+            mode: "no-cors",
+            cache: "no-store",
+            keepalive: true
+          });
+        } catch (err2) {
+          await new Promise((resolve) => {
+            const img = new Image();
+            const done = () => {
+              clearTimeout(timer);
+              resolve();
+            };
+            const timer = setTimeout(done, 2500);
+            img.onload = done;
+            img.onerror = done;
+            img.src = endpoint;
+          });
+        }
+        return { verified: false, ok: true, msg: `${studentId} — উপস্থিতি (P) পাঠানো হয়েছে` };
       }
     }
 
@@ -181,12 +200,17 @@
       isProcessing = true;
       setStatus(`${studentId} পাঠানো হচ্ছে...`, "");
 
-      await sendAttendance(studentId);
-      scannedTodaySet.add(todayKey);
-      playBeep(true);
-      setStatus(`${studentId} — উপস্থিতি (P) পাঠানো হয়েছে`, "ok");
-      document.getElementById("lastScan").textContent =
-        `সর্বশেষ স্ক্যান: ${studentId} (${new Date().toLocaleTimeString("bn-BD")})`;
+      const result = await sendAttendance(studentId);
+      if (result.ok) {
+        scannedTodaySet.add(todayKey);
+        playBeep(true);
+        setStatus(result.msg || `${studentId} — উপস্থিতি (P) রেকর্ড হয়েছে`, "ok");
+        document.getElementById("lastScan").textContent =
+          `সর্বশেষ স্ক্যান: ${studentId} (${new Date().toLocaleTimeString("bn-BD")})`;
+      } else {
+        playBeep(false);
+        setStatus(result.msg || `${studentId} — স্ক্যান ব্যর্থ হয়েছে`, "err");
+      }
 
       setTimeout(() => {
         isProcessing = false;
